@@ -4574,7 +4574,15 @@ function tbn_apply_iface_unlocked($if, array $opts = []) {
   }
 
   // Listening include for this iface only (bridge members usually leave No — LAN already on br0)
-  tbn_set_listening_for_iface($if, ($cfg['INCLUDE_LISTENING'] ?? 'no') === 'yes' ? 'yes' : 'no', !$held);
+  $listen = (($cfg['INCLUDE_LISTENING'] ?? 'no') === 'yes');
+  $listed = in_array($if, tbn_read_include_interfaces(), true);
+  tbn_set_listening_for_iface($if, $listen ? 'yes' : 'no', !$held);
+  // Samba, NFS, … bind to the addresses that exist when they read the list, so a link that
+  // comes up (or is held) later needs a refresh even when the list itself did not change.
+  // Unraid's rc.* "update" restarts a service only when its bind addresses really differ.
+  if ($listen || $listed) {
+    tbn_refresh_unraid_services();
+  }
 
   // Bonding — experimental; only when form enables it and ≥2 live Thunderbolt members
   if (!$is_slave && $want_br === '' && ($cfg['BONDING'] ?? 'no') === 'yes') {
