@@ -93,6 +93,7 @@ Raw `/dev/tbstreamN` path. Not tbn IP. Details: [usb4stream.md](usb4stream.md).
 | DHCP pool start / end | (derived) | Shown for DHCP Server; default `.2`–`.254` when host is `.1` (excludes Unraid’s address) |
 | IPv4 default gateway | empty | Optional next hop on this link (static mode) |
 | Enable default route | No | Don’t steal system default from eth0 |
+| Use these settings for any device | **No** | Yes = this tab applies to every device on the link, without a per-boot confirm; Saved plans are ignored here — [peers-and-plans.md](peers-and-plans.md#any-device-on-a-link) |
 | Share host uplink (NAT) | **No** | Optional. Peer reaches internet through Unraid when it has no Wi‑Fi/Ethernet of its own. Leave No for ordinary P2P. Mutually exclusive with bridging — [nat-share-uplink.md](nat-share-uplink.md) |
 | NAT uplink interface | **Auto** | Shown when NAT is Yes. Auto = Unraid’s default-route iface (`br0`/`wlan0`/…) |
 | Peer may reach | **Internet and LAN** | Shown when NAT is Yes. **Internet only** drops private / CGNAT / link-local destinations (DNS to Unraid’s private nameservers allowed) |

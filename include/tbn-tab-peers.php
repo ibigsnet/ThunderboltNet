@@ -94,7 +94,9 @@ if (!$has_hw):
     $has_plan = function_exists('tbn_peer_plan_is_usable') && tbn_peer_plan_is_usable($plan);
     $live_ip = function_exists('tbn_first_ipv4') ? tbn_first_ipv4($addrs) : '';
     $saved_ip = function_exists('tbn_first_ipv4') ? tbn_first_ipv4($plan_lbl) : '';
-    $addr_mismatch = ($online && $live_ip !== '' && $saved_ip !== '' && $live_ip !== $saved_ip);
+    // Any-device link: the settings below have no effect for its peers, also while they are offline
+    $any_peer = ($if !== '' && tbn_iface_any_peer($if));
+    $addr_mismatch = (!$any_peer && $online && $live_ip !== '' && $saved_ip !== '' && $live_ip !== $saved_ip);
     $path_health = ['ok' => true, 'label' => '', 'detail' => ''];
     if ($online && $if !== '' && function_exists('tbn_path_underlay_health')) {
       $path_health = tbn_path_underlay_health($if, $addrs, is_array($p) ? $p : []);
@@ -152,6 +154,9 @@ if (!$has_hw):
 <?php endif; ?>
           </td>
           <td>
+<?php if ($any_peer): ?>
+            <p class="tbn-hint">Uses the settings of <strong><?= htmlspecialchars(tbn_label_for_iface($if)) ?></strong> (any device). Change them on that tab.</p>
+<?php else: ?>
             <form method="POST" action="/update.php" target="progressFrame" class="tbn-listen-form">
               <?= function_exists('tbn_csrf_field') ? tbn_csrf_field() : '' ?>
               <input type="hidden" name="#file" value="ThunderboltNet/ThunderboltNet.cfg">
@@ -195,6 +200,7 @@ if (!$has_hw):
               <noscript><input type="submit" name="#apply" value="Apply"></noscript>
             </form>
             <blockquote class="inline_help">Yes trusts this peer's UUID, which the far host chooses: bridging / services / NAT come back at boot without a confirm.</blockquote>
+<?php endif; ?>
           </td>
           <td title="Equal rates = full-duplex. Asymmetric = TX to peer · RX from peer."><?= htmlspecialchars($rate !== '' && $rate !== ' / ' ? $rate : '—') ?></td>
           <td class="tbn-muted"><?= function_exists('tbn_format_when_html')

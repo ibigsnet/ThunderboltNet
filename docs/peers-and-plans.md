@@ -15,6 +15,7 @@ Peers table columns: **Current** (on the path now) and **Saved** (remembered for
 - [Saved address (L3 follows the remote host)](#saved-address-l3-follows-the-remote-host)
 - [What Apply / hotplug do](#what-apply--hotplug-do)
 - [Peer confirmation (each boot)](#peer-confirmation-each-boot)
+- [Any device on a link](#any-device-on-a-link)
 - [Forget peer](#forget-peer)
 - [Why not Interface Rules / MAC](#why-not-interface-rules--mac)
 - [Multi-peer and renumber](#multi-peer-and-renumber)
@@ -175,7 +176,7 @@ Matching Current and Saved after a normal Apply is expected — not duplicate se
 | Open Peers/Status | Refresh online flags; dedupe ghost `iface:` rows; seed Saved from last addrs if missing |
 | **tbnN form open** (after cable change) | Live poll detects peer UUID change on that path and **reloads the tab form** from Saved (L3/MTU/NAT) so fields match the restored device. Unsaved form edits prompt before reload. |
 | **udev remove** | Tear down NAT **and** DHCP client/server for that iface name (not NAT-only) |
-| **Unknown peer** (fabric UUID, no usable Saved) | Seed product L3 defaults on the path — do **not** reuse the previous peer’s path-slot IP/DHCP/NAT |
+| **Unknown peer** (fabric UUID, no usable Saved) | Seed product L3 defaults on the path — do **not** reuse the previous peer’s path-slot IP/DHCP/NAT (unless the link is set to [any device](#any-device-on-a-link)) |
 
 **Maintenance mode:** array **Started** still runs `event/started` — L3 reapply and udev reinstall run. Do not assume “maintenance = no plugin events.”
 
@@ -192,6 +193,23 @@ The remote fabric UUID that keys Saved plans is chosen by the far host, so anoth
 Confirm with **Apply** on its tbn tab, or **Peers → select → Apply saved** (setting **Unraid services = Yes** on the Peers row also confirms it). Until then the Peers tab and the tbn tab show *waiting for confirmation*. Saved settings on flash are not changed. Confirmations live in RAM and reset at reboot. Updating the plugin while peers are linked keeps those peers confirmed.
 
 **Opt-out per peer:** Peers tab → that row → **Apply at boot without confirmation = Yes** (default No). Stored in that peer’s Saved plan in `peers.json`. Boot, hotplug and tab resync then apply its bridging, services and NAT straight away, as before. Use it for headless boxes that need a bridged or NAT link back after a reboot. It trusts the peer’s UUID, which the far host chooses, so any device presenting that UUID gets the same access.
+
+**Opt-out per link:** tbnN tab → **Use these settings for any device = Yes** (default No). See below.
+
+## Any device on a link
+
+macOS makes a new fabric UUID for each Thunderbolt port at every restart. A Mac therefore comes back as an unknown peer: its Saved plan and **Apply at boot without confirmation** never match again, and the path is reset to the product defaults.
+
+With **Use these settings for any device = Yes** on a tbnN tab, that link's own settings (`ifaces/thunderboltN.cfg`) apply to every device plugged in:
+
+- Saved plans are ignored on this link, and unknown peers do not reset it.
+- Bridging, Unraid services and NAT come up without a confirm, after boot and after a replug.
+- Nothing is captured into Saved, so the address does not follow a peer to another tbn.
+- The Peers tab hides **Unraid services** and **Apply at boot without confirmation** for peers last seen on this link, because they have no effect there.
+
+`tbnN` follows the order in which links come up, not the rear-panel port. Set the option on each tbn you use, with a **different subnet** per tbn. With **DHCP Server**, laptops need no network setup.
+
+Anyone who can plug in a cable reaches whatever this link offers; logins of the services still apply. **Harden** on the Peers tab also turns services off on these links.
 
 ## Forget peer
 

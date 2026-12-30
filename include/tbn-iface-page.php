@@ -726,6 +726,22 @@ if (strpos($nm, '.') === false) {
       Prefer overview <strong>Known peers → Unraid services</strong> for day-to-day.
     </blockquote>
 
+    <dl>
+      <dt>Use these settings for any device:</dt>
+      <dd>
+        <select name="ANY_PEER">
+          <?= mk_option($cfg['ANY_PEER'] ?? 'no', 'no', 'No') ?>
+          <?= mk_option($cfg['ANY_PEER'] ?? 'no', 'yes', 'Yes') ?>
+        </select>
+      </dd>
+    </dl>
+    <blockquote class="inline_help">
+      Default <strong>No</strong>: settings are saved per device, and a device needs a confirm after each boot.<br>
+      <strong>Yes</strong>: every device plugged in as <?= htmlspecialchars($label) ?> gets the settings on this tab, including
+      bridging, Unraid services and NAT, without a confirm. Use it for Macs: they show up as a new device after every restart.
+      Anyone who can plug in a cable then reaches these services (logins still apply).
+    </blockquote>
+
 <?php
   $mtu_mode = tbn_normalize_mtu_mode($cfg);
   $mtu_lim = tbn_iface_mtu_limits($if);
