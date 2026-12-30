@@ -1076,12 +1076,24 @@ function tbn_cfg_needs_trust(array $cfg) {
 }
 
 /**
+ * "Use these settings for any device" on a tbn tab: the link's own cfg wins over
+ * per-peer Saved plans. For hosts whose fabric UUID changes (macOS makes a new one
+ * at every restart), where a UUID-keyed plan can never match again.
+ */
+function tbn_iface_any_peer($if) {
+  if (!preg_match('/^thunderbolt\d+$/', (string)$if)) {
+    return false;
+  }
+  return (tbn_load_iface_cfg($if)['ANY_PEER'] ?? 'no') === 'yes';
+}
+
+/**
  * Boot / hotplug / resync decision: hold bridging, listening and NAT for this
- * peer? No when nothing needs trust, the peer was confirmed this boot, or its
- * plan says "Apply at boot without confirmation".
+ * peer? No when nothing needs trust, the link accepts any device, the peer was
+ * confirmed this boot, or its plan says "Apply at boot without confirmation".
  */
 function tbn_peer_hold_needed(array $cfg, $pkey) {
-  if (!tbn_cfg_needs_trust($cfg)) {
+  if (!tbn_cfg_needs_trust($cfg) || ($cfg['ANY_PEER'] ?? 'no') === 'yes') {
     return false;
   }
   return $pkey === '' || !tbn_peer_confirmed($pkey);
@@ -1228,7 +1240,14 @@ function tbn_listening_harden_all() {
   }
   tbn_save_peers_memory($peers);
 
-  foreach (tbn_list_tb_iface_names() as $if) {
+  $ifs = tbn_list_tb_iface_names();
+  // Links open to any device keep the choice in their own cfg, also while unplugged
+  foreach (glob(tbn_iface_cfg_dir() . '/thunderbolt*.cfg') ?: [] as $f) {
+    if (tbn_iface_any_peer(basename($f, '.cfg'))) {
+      $ifs[] = basename($f, '.cfg');
+    }
+  }
+  foreach (array_unique($ifs) as $if) {
     tbn_set_listening_for_iface($if, 'no');
   }
 
@@ -1256,6 +1275,9 @@ function tbn_reconcile_listening_from_memory(array $links) {
     $if = $L['iface'] ?? '';
     if ($if === '' || !preg_match('/^thunderbolt\d+$/', $if)) {
       continue;
+    }
+    if (tbn_iface_any_peer($if)) {
+      continue; // the link's own setting decides
     }
     if ($pref === 'yes' && !tbn_peer_confirmed($key)) {
       // Unconfirmed this boot: keep services off the link, leave the saved preference alone
@@ -1315,7 +1337,8 @@ function tbn_remember_live_peers(array $links) {
     $iface_listen = 'no';
     if ($if !== '' && preg_match('/^thunderbolt\d+$/', $if)) {
       $ic = tbn_load_iface_cfg($if);
-      $iface_listen = (($ic['INCLUDE_LISTENING'] ?? 'no') === 'yes') ? 'yes' : 'no';
+      // Services on an any-device link belong to the link, not to whoever is plugged in
+      $iface_listen = (($ic['INCLUDE_LISTENING'] ?? 'no') === 'yes' && ($ic['ANY_PEER'] ?? 'no') !== 'yes') ? 'yes' : 'no';
     }
     // Prefer saved peer preference; else current iface cfg; default no
     $listen = $prev['include_listening'] ?? $iface_listen;
@@ -1371,8 +1394,8 @@ function tbn_remember_live_peers(array $links) {
   }
   // Seed peer L3 plan from last live addrs when missing (migrate iface-only setups)
   foreach ($peers as $k => $p) {
-    if (tbn_peer_plan_is_usable($p['plan'] ?? null)) {
-      continue;
+    if (tbn_peer_plan_is_usable($p['plan'] ?? null) || tbn_iface_any_peer($p['last_iface'] ?? '')) {
+      continue; // has a plan, or the address belongs to an any-device link
     }
     $seed = tbn_peer_plan_from_addrs($p['last_local_addrs'] ?? []);
     if ($seed !== null) {
@@ -1705,6 +1728,11 @@ function tbn_apply_peer_plan_to_iface($key, $if, array $opts = []) {
   }
   if (!is_dir('/sys/class/net/' . $if)) {
     return ['ok' => false, 'applied' => false, 'error' => 'iface missing'];
+  }
+  if (tbn_iface_any_peer($if)) {
+    // The link's own settings win; never overwrite them with a peer plan or defaults
+    $r = tbn_apply_iface($if, array_merge($opts, ['skip_peer_capture' => true, 'peer_key' => $key]));
+    return ['ok' => !empty($r['ok']), 'applied' => true, 'iface' => $if, 'key' => $key, 'any_peer' => true, 'result' => $r];
   }
   $peers = tbn_load_peers_memory();
   if (!isset($peers[$key])) {
@@ -3482,6 +3510,8 @@ function tbn_iface_defaults($if = 'thunderbolt0') {
     'MTU' => '9000',
     'USE_MTU' => 'no', // kept in sync with MTU_MODE for older logic
     'INCLUDE_LISTENING' => 'no',
+    // yes = this link's own settings apply to every device plugged in, without a per-boot confirm
+    'ANY_PEER' => 'no',
     // OpenFabric: yes | no | passive (default participate when global on)
     'OPENFABRIC_PARTICIPATE' => 'yes',
     'OPENFABRIC_METRIC_MODE' => 'auto',
@@ -3607,7 +3637,7 @@ function tbn_merge_iface_post($if, array $cur, array $post) {
     $new['MTU_MODE'] = $mtu['MTU_MODE'];
     $new['MTU'] = $mtu['MTU'];
   }
-  foreach (['NAT_ENABLE', 'INCLUDE_LISTENING', 'BRIDGING', 'IPV6_ACCEPT_RA'] as $yn) {
+  foreach (['NAT_ENABLE', 'INCLUDE_LISTENING', 'BRIDGING', 'IPV6_ACCEPT_RA', 'ANY_PEER'] as $yn) {
     $new[$yn] = (($new[$yn] ?? 'no') === 'yes') ? 'yes' : 'no';
   }
   $new['NAT_SCOPE'] = (($new['NAT_SCOPE'] ?? 'lan') === 'internet') ? 'internet' : 'lan';
@@ -4632,7 +4662,8 @@ function tbn_apply_iface_unlocked($if, array $opts = []) {
     // non-fatal
   }
   // Bind this path's L3 to the live peer UUID so renumber (tbn0↔tbn1) keeps the plan.
-  if (empty($opts['skip_peer_capture'])) {
+  // Not on an any-device link: a Saved copy would follow the peer to another tbn and use the same address twice.
+  if (empty($opts['skip_peer_capture']) && ($cfg['ANY_PEER'] ?? 'no') !== 'yes') {
     try {
       tbn_capture_peer_plan_from_iface($if);
     } catch (Throwable $e) {
