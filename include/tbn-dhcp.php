@@ -348,7 +348,7 @@ function tbn_underlay_collision_hints($if = null) {
   return array_values(array_unique($hints));
 }
 
-function tbn_dhcp_write_conf($netdev, array $plan, $v4 = true, $v6 = false) {
+function tbn_dhcp_write_conf($netdev, array $plan, $v4 = true, $v6 = false, $router = false) {
   $flash = tbn_dhcp_flash_dir();
   $run = tbn_dhcp_runtime_dir();
   @mkdir($flash, 0755, true);
@@ -376,11 +376,17 @@ function tbn_dhcp_write_conf($netdev, array $plan, $v4 = true, $v6 = false) {
   }
   if ($v4) {
     $lines[] = 'dhcp-range=' . $plan['pool_start'] . ',' . $plan['pool_end'] . ',' . $plan['mask'] . ',12h';
-    // Do NOT emit empty option:router / option:dns-server.
+    // Do NOT emit an empty option:dns-server.
     // dnsmasq "dhcp-option=option:dns-server" with no address sends an empty DNS
     // option; Unraid dhcpcd then rewrites /etc/resolv.conf to zero nameservers
     // (breaks Plugins/CA) even though this underlay is not the WAN path.
-    // Omitting router/DNS options = address+mask only; client keeps LAN DNS/default.
+    // With port=0 dnsmasq sends no DNS option by itself.
+    // The router is different: without a dhcp-option for it, dnsmasq sends its own
+    // address as default gateway (option 3) and the client loses its real uplink.
+    // An empty option 3 suppresses that. With NAT on, this host is the gateway.
+    if (!$router) {
+      $lines[] = 'dhcp-option=3';
+    }
   }
   if ($v6) {
     $ula = rtrim($plan['ula_prefix'], ':') . ':';
@@ -473,7 +479,10 @@ function tbn_dhcp_server_apply($if, array $cfg) {
     @exec('ip -6 addr add ' . escapeshellarg($ula_ip . '/64') . " dev {$ife} 2>/dev/null");
   }
   tbn_dhcp_server_stop($netdev);
-  $conf = tbn_dhcp_write_conf($netdev, $plan, $v4, $v6);
+  // Saved NAT choice, not the live one: a peer held at boot keeps its lease after the confirm.
+  $saved = tbn_load_iface_cfg($if);
+  $router = (($cfg['NAT_ENABLE'] ?? 'no') === 'yes') || (($saved['NAT_ENABLE'] ?? 'no') === 'yes');
+  $conf = tbn_dhcp_write_conf($netdev, $plan, $v4, $v6, $router);
   if ($conf === '') {
     return ['ok' => false, 'error' => 'Could not write dnsmasq conf', 'safe' => $safe];
   }
